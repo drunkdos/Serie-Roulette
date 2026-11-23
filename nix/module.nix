@@ -6,7 +6,12 @@ in {
   options.services.serieRoulette = {
     enable = lib.mkEnableOption "il servizio Serie Roulette";
 
-    package = lib.mkPackageOption pkgs "serie-roulette" { };
+    package = lib.mkOption {
+      type = lib.types.package;
+      default = pkgs.callPackage ./package.nix { src = ../.; };
+      defaultText = lib.literalExpression "inputs.serie-roulette.packages.${pkgs.system}.default";
+      description = "Pacchetto Serie Roulette da eseguire.";
+    };
 
     host = lib.mkOption {
       type = lib.types.str;
