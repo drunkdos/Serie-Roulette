@@ -1,16 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, Check, CircleHelp, Clapperboard, Clock3, Download, ExternalLink, Film, History, List, LoaderCircle, Plus, RotateCcw, Search, Settings2, Shuffle, Trash2, Upload, X } from 'lucide-react';
+import { Check, CircleHelp, Clapperboard, Clock3, Download, ExternalLink, Film, History, List, LoaderCircle, Plus, RotateCcw, Search, Settings2, Shuffle, Trash2, Upload, X } from 'lucide-react';
 type Provider = 'Netflix' | 'Prime Video' | 'Disney+' | 'Apple TV+' | 'HBO Max' | 'Paramount+' | 'Crunchyroll' | 'AnimeSaturn' | 'Altro';
 type Status = 'planned' | 'watching' | 'completed';
 type PosterSource = 'auto' | 'tmdb' | 'anilist';
 type Poster = { url: string; source: Exclude<PosterSource, 'auto'> };
 type ProviderUrls = Partial<Record<Provider, string>>;
-type Show = { id: string; title: string; weight: number; providers: Provider[]; providerUrls?: ProviderUrls; season: number; episode: number; status: Status; inWheel: boolean; posterUrl?: string; posterSource?: Exclude<PosterSource, 'auto'>; posterPreference?: PosterSource; createdAt: string; updatedAt: string };
+type Show = { id: string; title: string; weight: number; providers: Provider[]; providerUrls?: ProviderUrls; season: number; episode: number; status: Status; inWheel: boolean; wheelColor?: string; posterUrl?: string; posterSource?: Exclude<PosterSource, 'auto'>; posterPreference?: PosterSource; createdAt: string; updatedAt: string };
 type Spin = { id: string; showId: string; title: string; at: string; watched: boolean; season?: number; episode?: number };
 type Watch = { id: string; showId: string; title: string; season: number; episode: number; previousStatus: Status; at: string };
 type Store = { shows: Show[]; spins: Spin[]; watches: Watch[] };
 
 const KEY = 'serie-roulette-v1';
+const SPIN_DURATION_MS = 9_200;
+const wheelSoundUrl = new URL('../effect.mp3', import.meta.url).href;
+const wheelColors = ['#6e55d9','#dd6b50','#2f9b91','#cf9a46','#5478ba','#b95f9d','#568fbd','#739f45','#d66f35'];
 const providers: Provider[] = ['Netflix', 'Prime Video', 'Disney+', 'Apple TV+', 'HBO Max', 'Paramount+', 'Crunchyroll', 'AnimeSaturn', 'Altro'];
 const providerClass: Record<Provider, string> = { 'Netflix':'netflix', 'Prime Video':'prime', 'Disney+':'disney', 'Apple TV+':'apple', 'HBO Max':'hbo', 'Paramount+':'paramount', 'Crunchyroll':'crunchy', 'AnimeSaturn':'animesaturn', 'Altro':'other' };
 const providerMark: Record<Provider, string> = { 'Netflix':'N', 'Prime Video':'›', 'Disney+':'D+', 'Apple TV+':'tv', 'HBO Max':'HBO', 'Paramount+':'P+', 'Crunchyroll':'◉', 'AnimeSaturn':'AS', 'Altro':'+' };
@@ -70,8 +73,9 @@ function App() {
   const [rotation, setRotation] = useState(0);
   const [notice, setNotice] = useState('');
   const [filter, setFilter] = useState<'all'|'planned'|'watching'|'completed'>('all');
-  const [form, setForm] = useState({ title:'', weight:3, providers:[] as Provider[], providerUrls:{} as ProviderUrls, season:1, episode:1, status:'planned' as Status, inWheel:true, posterSource:'auto' as PosterSource });
+  const [form, setForm] = useState({ title:'', weight:3, providers:[] as Provider[], providerUrls:{} as ProviderUrls, season:1, episode:1, status:'planned' as Status, inWheel:true, wheelColor:'', posterSource:'auto' as PosterSource });
   const fileRef = useRef<HTMLInputElement>(null);
+  const spinAudioRef = useRef<HTMLAudioElement>(null);
 
   useEffect(() => { localStorage.setItem(KEY, JSON.stringify(store)); }, [store]);
   useEffect(() => { if (!notice) return; const timer = window.setTimeout(() => setNotice(''), 3200); return () => window.clearTimeout(timer); }, [notice]);
@@ -89,7 +93,7 @@ function App() {
 
   function resetForm(show?: Show) {
     setEditing(show ?? null);
-    setForm(show ? { title:show.title, weight:show.weight, providers:show.providers, providerUrls:show.providerUrls ?? {}, season:show.season, episode:show.episode, status:show.status, inWheel:show.inWheel, posterSource:show.posterPreference ?? show.posterSource ?? 'auto' } : { title:'', weight:3, providers:[], providerUrls:{}, season:1, episode:1, status:'planned', inWheel:true, posterSource:'auto' });
+    setForm(show ? { title:show.title, weight:show.weight, providers:show.providers, providerUrls:show.providerUrls ?? {}, season:show.season, episode:show.episode, status:show.status, inWheel:show.inWheel, wheelColor:show.wheelColor ?? '', posterSource:show.posterPreference ?? show.posterSource ?? 'auto' } : { title:'', weight:3, providers:[], providerUrls:{}, season:1, episode:1, status:'planned', inWheel:true, wheelColor:'', posterSource:'auto' });
     setFormOpen(true);
   }
   async function saveShow(e: React.FormEvent) {
@@ -118,10 +122,12 @@ function App() {
     const before = eligible.slice(0, eligible.findIndex(s => s.id === picked.id)).reduce((n, s) => n + s.weight, 0);
     const centerAngle = -90 + (before + picked.weight / 2) / totalWeight * 360;
     const current = rotation % 360;
-    const alignment = ((-90 - centerAngle - current) % 360 + 360) % 360;
+    const alignment = ((-centerAngle - current) % 360 + 360) % 360;
     const target = rotation + 360 * (5 + Math.floor(Math.random()*3)) + alignment;
+    const audio = spinAudioRef.current;
+    if (audio) { audio.pause(); audio.currentTime=0; audio.volume=.55; void audio.play().catch(()=>{}); }
     setSpinning(true); setRotation(target); setPendingSpin(picked.id);
-    window.setTimeout(() => { setSpinning(false); setResult(picked); const spinRecord: Spin = { id:uid(), showId:picked.id, title:picked.title, at:new Date().toISOString(), watched:false }; setStore(s=>({ ...s, spins:[spinRecord,...s.spins] })); }, 5100);
+    window.setTimeout(() => { setSpinning(false); setResult(picked); const spinRecord: Spin = { id:uid(), showId:picked.id, title:picked.title, at:new Date().toISOString(), watched:false }; setStore(s=>({ ...s, spins:[spinRecord,...s.spins] })); }, SPIN_DURATION_MS);
   }
   function confirmWatched() {
     if (!result || !pendingSpin) return;
@@ -149,6 +155,7 @@ function App() {
   }
 
   return <div className="app-shell">
+    <audio ref={spinAudioRef} src={wheelSoundUrl} preload="auto"/>
     <aside className="sidebar">
       <div className="brand"><div className="brand-icon"><Clapperboard size={21}/></div><div><strong>serie<span>roulette</span></strong><small>Preparatevi a scorreggiare.</small></div></div>
       <div className="side-label">WORKSPACE</div>
@@ -162,15 +169,13 @@ function App() {
     <main className="main-content">
       <header className="topbar"><div className="breadcrumb">IL VOSTRO SPAZIO <span>/</span> {tab==='wheel'?'RANDOMIZER':tab==='library'?'LIBRERIA':'STORICO'}</div><div className="top-actions"><div className="avatar-stack"><span>A</span><span>+</span></div><span className="friends-label">WATCH PARTY</span><button className="icon-button" title="Esporta backup" onClick={exportData}><Download size={17}/></button></div></header>
       {tab==='wheel' && <section className="page wheel-page">
-        <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-line"/> DECISIONI, DECISIONI</div><h1>Che cosa <em>guardiamo</em>?</h1><p>Lasciate decidere al caso. Il divano è pronto.</p></div><button className="secondary-button" onClick={()=>setTab('library')}><List size={16}/> Gestisci serie</button></div>
         <div className="wheel-layout">
           <div className="wheel-panel"><div className="wheel-caption"><span><span className="live-dot"/> RUOTA DELLA FORTUNA</span><span className="weight-caption">PESI ATTIVI: {totalWeight}</span></div>
-            <div className="wheel-stage"><div className="wheel-pointer"/><div className={'wheel-disc '+(spinning?'spinning':'')} style={{transform:`rotate(${rotation}deg)`}}>{eligible.length ? <svg viewBox="0 0 400 400" className="wheel-svg">{(() => { let a=-90; return eligible.map((s,i)=>{ const sweep=s.weight/totalWeight*360; const start=a; a+=sweep; const rad=(v:number)=>v*Math.PI/180; const x1=200+190*Math.cos(rad(start)),y1=200+190*Math.sin(rad(start)),x2=200+190*Math.cos(rad(a)),y2=200+190*Math.sin(rad(a)); const large=sweep>180?1:0; const mid=start+sweep/2; return <g key={s.id}><path d={`M 200 200 L ${x1} ${y1} A 190 190 0 ${large} 1 ${x2} ${y2} Z`} fill={['#6e55d9','#dd6b50','#2f9b91','#cf9a46','#5478ba','#b95f9d','#568fbd'][i%7]} stroke="#171621" strokeWidth="2"/><text x="200" y="200" transform={`rotate(${mid} 200 200) translate(0 -126)`} textAnchor="middle" dominantBaseline="middle" fill="white" fontSize={s.title.length>15?10:12} fontWeight="700">{s.title.length>19?s.title.slice(0,17)+'…':s.title}</text></g>; }); })()}</svg> : <div className="empty-wheel"><Film size={34}/><span>La ruota è vuota</span><small>Aggiungi qualche serie per iniziare</small></div>}</div><div className="wheel-hub"><span>LET'S</span><strong>WATCH</strong><small>✦ TOGETHER ✦</small></div></div>
             <div className="spin-action"><button className="spin-button" onClick={spin} disabled={spinning || !eligible.length}><span>{spinning?<LoaderCircle className="spin-icon" size={19}/>:<Shuffle size={19}/>}</span>{spinning?'LA RUOTA GIRA…':'GIRA LA RUOTA'}</button><small>{eligible.length} {eligible.length===1?'SERIE DISPONIBILE':'SERIE DISPONIBILI'} · ESTRAZIONE PONDERATA</small></div>
+            <div className="wheel-stage"><div className="wheel-pointer"/><div className={'wheel-disc '+(spinning?'spinning':'')} style={{transform:`rotate(${rotation}deg)`}}>{eligible.length ? <svg viewBox="0 0 400 400" className="wheel-svg">{(() => { let a=-90; return eligible.map((s,i)=>{ const sweep=s.weight/totalWeight*360; const start=a; a+=sweep; const rad=(v:number)=>v*Math.PI/180; const x1=200+190*Math.cos(rad(start)),y1=200+190*Math.sin(rad(start)),x2=200+190*Math.cos(rad(a)),y2=200+190*Math.sin(rad(a)); const large=sweep>180?1:0; const mid=start+sweep/2; const slicePath=`M 200 200 L ${x1} ${y1} A 190 190 0 ${large} 1 ${x2} ${y2} Z`; const label=s.title.length>22?s.title.slice(0,20)+'…':s.title; const fontSize=Math.max(7,Math.min(10.5,sweep*1.4)); return <g key={s.id}><path d={slicePath} fill={s.wheelColor || wheelColors[i%wheelColors.length]} stroke="#171621" strokeWidth="2"/><text x="328" y="200" transform={`rotate(${mid} 200 200)`} textAnchor="middle" dominantBaseline="middle" fill="white" fontSize={fontSize} fontWeight="700">{label}</text></g>; }); })()}</svg> : <div className="empty-wheel"><Film size={34}/><span>La ruota è vuota</span><small>Aggiungi qualche serie per iniziare</small></div>}</div><div className="wheel-hub"><span>LET'S</span><strong>WATCH</strong><small>✦ TOGETHER ✦</small></div></div>
           </div>
           <div className="side-panel"><div className="panel-head"><div><div className="eyebrow">IN GARA</div><h2>Le candidate <span>{eligible.length}</span></h2></div><button className="text-button" onClick={()=>setTab('library')}>Vedi tutte <span>→</span></button></div>
-            {eligible.length ? <div className="candidate-list">{eligible.slice(0,6).map(s=><div className="candidate" key={s.id}><div className="candidate-mark" style={{background:['#6e55d9','#dd6b50','#2f9b91','#cf9a46','#5478ba','#b95f9d'][store.shows.indexOf(s)%6]}}>{s.title.slice(0,1).toUpperCase()}</div><div className="candidate-info"><strong>{s.title}</strong><small>{s.providers.length?s.providers.join(' · '):'Provider non specificato'}</small></div><div className="candidate-weight"><strong>{s.weight}</strong><small>PESO</small></div></div>)}</div> : <div className="empty-list"><Film size={22}/><strong>Nessuna candidata</strong><span>Aggiungi una serie o riattivala nella libreria.</span></div>}
-            <div className="weight-note"><Activity size={16}/><p><strong>Come funziona il peso?</strong><br/>Più alto è il peso, più è probabile che la serie venga estratta. Il peso non cambia il progresso di visione.</p></div>
+            {eligible.length ? <div className="candidate-list">{eligible.slice(0,10).map((s,i)=><div className="candidate" key={s.id}><div className="candidate-mark" style={{background:s.wheelColor || wheelColors[i%wheelColors.length]}}>{s.title.slice(0,1).toUpperCase()}</div><div className="candidate-info"><strong>{s.title}</strong><small>{s.providers.length?s.providers.join(' · '):'Provider non specificato'}</small></div><div className="candidate-weight"><strong>{s.weight}</strong><small>PESO</small></div></div>)}</div> : <div className="empty-list"><Film size={22}/><strong>Nessuna candidata</strong><span>Aggiungi una serie o riattivala nella libreria.</span></div>}
             <div className="quick-stats"><div><strong>{store.shows.length}</strong><span>SERIE TOTALI</span></div><div><strong>{watchedCount}</strong><span>EPISODI CONFERMATI</span></div></div>
           </div>
         </div>
@@ -185,7 +190,7 @@ function App() {
         <div className="history-columns"><div className="history-section"><div className="section-title"><h2><Check size={17}/> Episodi guardati</h2><span>{store.watches.length}</span></div>{store.watches.length?store.watches.map(w=><div className="history-row" key={w.id}><div className="history-icon watched"><Check size={16}/></div><div className="history-info"><strong>{w.title}</strong><small>Stagione {w.season} · Episodio {w.episode}</small></div><time>{dateLabel(w.at)}</time></div>):<div className="history-empty">Non avete ancora confermato episodi.</div>}</div>
           <div className="history-section"><div className="section-title"><h2><Shuffle size={17}/> Estrazioni</h2><span>{store.spins.length}</span></div>{store.spins.length?store.spins.map(w=><div className="history-row" key={w.id}><div className={'history-icon '+(w.watched?'watched':'pending')}>{w.watched?<Check size={16}/>:<Clock3 size={16}/>}</div><div className="history-info"><strong>{w.title}</strong><small>{w.watched?`Confermata · S${w.season} E${w.episode}`:'Estratta · non confermata'}</small></div><time>{dateLabel(w.at)}</time></div>):<div className="history-empty">Nessuna estrazione effettuata.</div>}</div></div>
       </section>}
-      <footer className="page-footer"><span>FATTO PER LE VOSTRE WATCH NIGHT</span><span>UN EPISODIO ALLA VOLTA <b>✦</b></span></footer>
+      <footer className="page-footer"><span>FATTO PER LE VOSTRE WATCH NIGHT</span><span>UN EPISODIO ALLA VOLTA <b>✦</b> · <a href="https://www.youtube.com/watch?v=cQeUxDg-dE0" target="_blank" rel="noreferrer">SFX Brand Name Audio</a></span></footer>
     </main>
 
     {formOpen && (
@@ -196,6 +201,13 @@ function App() {
           <div className="field-grid">
             <label className="field-label">PESO <span className="field-hint">1–10</span><input type="number" min="1" max="10" value={form.weight} onChange={event=>setForm(current=>({...current,weight:Number(event.target.value)}))}/></label>
             <label className="field-label">STATO<select value={form.status} onChange={event=>setForm(current=>({...current,status:event.target.value as Status}))}><option value="planned">Da iniziare</option><option value="watching">In visione</option><option value="completed">Completata</option></select></label>
+          </div>
+          <div className="field-label">COLORE SPICCHIO <span className="field-hint">Se non scegli un colore, verrà assegnato automaticamente.</span>
+            <div className="wheel-color-field">
+              <input className="wheel-color-input" type="color" value={form.wheelColor || '#6e55d9'} onChange={event=>setForm(current=>({...current,wheelColor:event.target.value}))} aria-label="Scegli un colore personalizzato"/>
+              <span>{form.wheelColor ? form.wheelColor.toUpperCase() : 'Automatico'}</span>
+              {form.wheelColor && <button type="button" className="text-button" onClick={()=>setForm(current=>({...current,wheelColor:''}))}>Ripristina automatico</button>}
+            </div>
           </div>
           <label className="field-label">CATALOGO POSTER <span className="field-hint">Anime usa AniList; le serie TV usano TMDB.</span><select value={form.posterSource} onChange={event=>setForm(current=>({...current,posterSource:event.target.value as PosterSource}))}><option value="auto">Automatico (prima TMDB, poi AniList)</option><option value="anilist">Anime — AniList</option><option value="tmdb">Serie TV — TMDB</option></select></label>
           <div className="field-label">PROVIDER <span className="field-hint">Puoi selezionarne più di uno</span></div>
