@@ -15,7 +15,7 @@ Web app React + TypeScript per scegliere casualmente una serie TV con probabilit
 - Importazione multipla da testo, una serie per riga: `Titolo | peso | provider1, provider2`.
 - Storico di estrazioni ed episodi confermati; annullamento dell'ultima conferma.
 - Backup e ripristino JSON.
-- Persistenza locale nel browser.
+- Persistenza locale nel browser oppure libreria condivisa con account locali.
 
 ## Avvio
 
@@ -92,6 +92,7 @@ journalctl -u serie-roulette -f
 | `openFirewall` | `false` | Apre `port` nel firewall NixOS. |
 | `environmentFile` | `null` | File systemd con variabili segrete. |
 | `environment` | `{ }` | Variabili non segrete aggiuntive. |
+| `sharedLibrary.usersFile` | `null` | Percorso del file privato degli utenti. Abilita la libreria condivisa. |
 
 Per esporre direttamente il servizio in LAN, usa `host = "0.0.0.0"` e
 `openFirewall = true`. Per un sito pubblico è preferibile mantenere il binding
@@ -136,16 +137,60 @@ automaticamente HTTPS. L'endpoint poster applica un limite di 30 richieste al
 minuto per IP e una cache in memoria di un'ora. Aggiungi nell'app
 l'attribuzione richiesta da TMDB prima della pubblicazione.
 
+### Libreria condivisa per due utenti
+
+Esporta prima un backup JSON dal browser che contiene la lista da conservare.
+La libreria condivisa parte vuota. I due account aprono lo stesso URL HTTPS e
+accedono alla stessa lista e allo stesso storico.
+
+Sul server, crea il file degli utenti in una directory privata. Dal checkout
+di Serie Roulette puoi generare una riga per ciascun utente con questi comandi.
+Scegli una password di almeno 12 caratteri per account.
+
+```bash
+sudo install -d -m 0700 /etc/serie-roulette
+systemd-ask-password 'Password di alice' | nix shell .#default -c serie-roulette-hash-password alice
+systemd-ask-password 'Password di bob' | nix shell .#default -c serie-roulette-hash-password bob
+```
+
+Incolla le due righe prodotte, una per account, in
+`/etc/serie-roulette/users` usando `sudoedit`, quindi imposta i permessi con
+`sudo chmod 0600 /etc/serie-roulette/users`. Chi usa sops-nix o agenix può
+usare il percorso del file decifrato a runtime.
+
+In Drunknix aggiorna l'input `serie-roulette` alla revisione che include
+questa funzionalità e aggiungi questa opzione in
+`modules/services/roulette.nix` al blocco del servizio esistente.
+
+```nix
+services.serieRoulette.sharedLibrary.usersFile = "/etc/serie-roulette/users";
+```
+
+Mantieni il virtual host Caddy su HTTPS con il reverse proxy locale già
+configurato. Il modulo carica il file come credenziale systemd e prepara
+`/var/lib/serie-roulette` per il database SQLite. Il database e gli hash
+restano sull'host. La configurazione Nix contiene il solo percorso del file
+degli utenti.
+
+Dopo il rebuild, accedi all'app e usa **Importa backup** una volta. L'altro
+browser riceve gli aggiornamenti automaticamente. Se due modifiche
+riguardano la stessa serie, l'app segnala il conflitto prima di sovrascriverla.
+
+Il cookie di accesso dura 30 giorni per browser. Chiudere il browser o
+riavviare il servizio conserva la sessione. **Esci** revoca la sessione
+corrente. Per revocare tutte le sessioni di un utente, rimuovi la sua riga
+dal file o sostituiscila con un nuovo hash, poi riavvia `serie-roulette`.
+
 ## Limiti noti dell'MVP
 
-- I dati sono locali al browser/dispositivo: non esiste ancora sincronizzazione tra amici o accesso tramite link condiviso.
-- Il backup JSON consente di trasferire la libreria manualmente.
 - I poster vengono recuperati automaticamente da AniList o TMDB; non vengono invece ancora importati altri metadati (trama, numero episodi, ecc.).
 - Il passaggio alla stagione successiva va corretto manualmente: il numero di episodi per stagione non è noto all'app.
 - L'avanzamento dell'episodio presume che il prossimo episodio sia quello successivo in ordine numerico. Speciali, episodi saltati e stagioni antologiche richiedono modifica manuale.
 
 ## Dati
 
-La versione MVP usa `localStorage` per ridurre le dipendenze e mantenere semplice il primo rilascio. Per una futura versione multiutente, migrare la persistenza su Supabase (database, autenticazione e realtime) e introdurre regole di conflitto per gli aggiornamenti concorrenti.
+La modalità locale usa `localStorage`. La modalità condivisa usa SQLite
+tramite Node.js 22.13+ e salva libreria e sessioni in `$STATE_DIRECTORY`.
+L'esportazione JSON contiene la libreria e lo storico.
 
 Nota: lo stato `Completata` è manuale e non rimuove da solo una serie dalla ruota. Per escluderla, disattivare `In ruota` nella relativa scheda.

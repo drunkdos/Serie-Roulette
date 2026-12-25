@@ -1,8 +1,9 @@
 import { createReadStream, existsSync } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { openSharedLibrary } from './shared.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const dist = join(root, 'dist');
@@ -18,6 +19,15 @@ function json(response, status, body) {
   response.writeHead(status, { 'Content-Type':'application/json; charset=utf-8', 'Cache-Control':'no-store', 'X-Content-Type-Options':'nosniff' });
   response.end(JSON.stringify(body));
 }
+
+const stateDirectory = process.env.STATE_DIRECTORY;
+const usersFile = process.env.SERIE_ROULETTE_USERS_FILE || (process.env.CREDENTIALS_DIRECTORY && join(process.env.CREDENTIALS_DIRECTORY, 'serie-roulette-users'));
+if (Boolean(stateDirectory) !== Boolean(usersFile)) {
+  throw new Error('La libreria condivisa richiede sia la directory di stato sia il file degli utenti.');
+}
+const shared = usersFile && await openSharedLibrary(stateDirectory, usersFile, json);
+const indexPath = join(dist, 'index.html');
+const sharedIndex = shared && (await readFile(indexPath, 'utf8')).replace('</head>', '<meta name="serie-roulette-shared"></head>');
 
 function allowRequest(ip) {
   const now = Date.now();
@@ -55,8 +65,18 @@ async function poster(title, source) {
 }
 
 const server = createServer(async (request, response) => {
-  const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`);
+  let url;
+  try {
+    url = new URL(request.url ?? '/', 'http://localhost');
+  } catch {
+    return json(response, 400, { error: 'URL non valido.' });
+  }
   const ip = request.socket.remoteAddress ?? 'unknown';
+  if (['/api/library', '/api/session', '/api/posters'].includes(url.pathname) && shared) {
+    if (await shared(request, response, url.pathname) !== false) return;
+  } else if (['/api/library', '/api/session'].includes(url.pathname)) {
+    return json(response, 404, { error: 'Libreria condivisa disabilitata.' });
+  }
   if (request.method === 'GET' && url.pathname === '/api/posters') {
     if (!allowRequest(ip)) return json(response, 429, { error:'Troppe richieste. Riprova tra un minuto.' });
     const title = (url.searchParams.get('title') ?? '').trim();
@@ -73,7 +93,11 @@ const server = createServer(async (request, response) => {
   const requested = url.pathname === '/' ? '/index.html' : url.pathname;
   const path = normalize(join(dist, requested));
   const file = path.startsWith(`${dist}/`) ? path : join(dist, 'index.html');
-  const target = existsSync(file) && (await stat(file)).isFile() ? file : join(dist, 'index.html');
+  const target = existsSync(file) && (await stat(file)).isFile() ? file : indexPath;
+  if (target === indexPath && sharedIndex) {
+    response.writeHead(200, { 'Content-Type': mime['.html'], 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+    return response.end(request.method === 'HEAD' ? undefined : sharedIndex);
+  }
   response.writeHead(200, { 'Content-Type':mime[extname(target)] ?? 'application/octet-stream', 'X-Content-Type-Options':'nosniff' });
   if (request.method === 'HEAD') return response.end();
   createReadStream(target).pipe(response);

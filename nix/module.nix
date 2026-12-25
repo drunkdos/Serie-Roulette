@@ -47,9 +47,26 @@ in {
       example = { TMDB_API_KEY = "..."; };
       description = "Variabili d'ambiente aggiuntive per il servizio.";
     };
+
+    sharedLibrary.usersFile = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "/var/lib/secrets/serie-roulette.users";
+      description = ''
+        File privato degli utenti da caricare come credenziale systemd.
+        Impostandolo si abilita la libreria condivisa con login locale.
+      '';
+    };
   };
 
   config = lib.mkIf cfg.enable {
+    assertions = lib.optional (cfg.sharedLibrary.usersFile != null) {
+      assertion = lib.hasPrefix "/" cfg.sharedLibrary.usersFile
+        && builtins.elem cfg.host [ "127.0.0.1" "::1" ]
+        && !cfg.openFirewall;
+      message = "Serie Roulette: la libreria condivisa richiede un percorso assoluto per gli utenti e l'accesso HTTPS tramite reverse proxy su loopback.";
+    };
+
     networking.firewall.allowedTCPPorts = lib.mkIf cfg.openFirewall [ cfg.port ];
 
     systemd.services.serie-roulette = {
@@ -79,6 +96,10 @@ in {
         ProtectKernelTunables = true;
         LockPersonality = true;
         RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" "AF_INET6" ];
+      } // lib.optionalAttrs (cfg.sharedLibrary.usersFile != null) {
+        StateDirectory = "serie-roulette";
+        StateDirectoryMode = "0700";
+        LoadCredential = [ "serie-roulette-users:${cfg.sharedLibrary.usersFile}" ];
       };
     };
   };
